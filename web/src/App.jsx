@@ -72,7 +72,8 @@ function Home() {
   }
 
   async function handleFile(file) {
-    if (!file) return;
+    // Ignore new files while one is being analyzed, so two answers cannot race
+    if (!file || loading) return;
 
     if (!["image/jpeg", "image/png"].includes(file.type)) {
       setResult({
@@ -106,6 +107,7 @@ function Home() {
   let summary = "";
   let explanation = "";
   let summaryClass = "";
+  let votes = null; // one entry per crop: true if that crop looked AI-generated
 
   if (result) {
     const { status, data } = result;
@@ -117,6 +119,8 @@ function Home() {
     } else if (status < 400 && data.status === "success") {
       ({ headline: summary, explanation } = describeResult(data));
       summaryClass = data.label;
+      const flagged = Math.round(data.fake_crop_ratio * data.crops_analyzed);
+      votes = Array.from({ length: data.crops_analyzed }, (_, i) => i < flagged);
     } else {
       summary =
         (data && data.message) ||
@@ -139,7 +143,14 @@ function Home() {
       </section>
 
       <label
-        className={dragging ? "drop-zone over" : "drop-zone"}
+        className={[
+          "drop-zone",
+          dragging && "over",
+          previewUrl && "has-preview",
+          loading && "scanning",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
@@ -147,18 +158,32 @@ function Home() {
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
       >
-        <span className="upload-icon">↑</span>
-        <strong>Drop your image here</strong>
-        <span className="drop-copy">or click to browse your files</span>
-        <span className="file-hint">JPG or PNG · Up to 10 MB · You can also paste an image with Ctrl+V</span>
-        <span className="file-hint">Your image is analyzed in memory and never stored.</span>
-
-        {previewUrl && <img src={previewUrl} alt="Selected upload" />}
+        {previewUrl ? (
+          <span className="preview-frame">
+            <img src={previewUrl} alt="Selected upload" />
+            {loading && <span className="scan-line" aria-hidden="true" />}
+          </span>
+        ) : (
+          <>
+            <span className="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 16V4" />
+                <path d="m6 10 6-6 6 6" />
+                <path d="M4 20h16" />
+              </svg>
+            </span>
+            <strong>Drop your image here</strong>
+            <span className="drop-copy">or click to browse your files</span>
+            <span className="file-hint">JPG or PNG · Up to 10 MB · You can also paste an image with Ctrl+V</span>
+            <span className="file-hint">Your image is analyzed in memory and never stored.</span>
+          </>
+        )}
 
         <input
           type="file"
           accept="image/jpeg,image/png"
-          hidden
+          className="visually-hidden"
+          disabled={loading}
           onChange={(e) => {
             handleFile(e.target.files[0]);
             e.target.value = "";
@@ -168,12 +193,16 @@ function Home() {
 
       {previewUrl && !loading && (
         <button className="reset-button" onClick={reset}>
+          <svg className="reset-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7" />
+            <path d="M3 4v5h5" />
+          </svg>
           Try another image
         </button>
       )}
 
       {loading && (
-        <div className="loading-state">
+        <div className="loading-state" role="status">
           <span className="spinner" />
           Analyzing image…
         </div>
@@ -186,8 +215,28 @@ function Home() {
       )}
 
       {result && (
-        <section className="result-panel">
+        <section
+          className={`result-panel ${summaryClass}`}
+          key={`${result.status}-${result.ms}`}
+          role="status"
+        >
           <p className={`summary ${summaryClass}`}>{summary}</p>
+          {votes && votes.length > 1 && (
+            <ul className="votes" aria-label="How each part of the image was judged">
+              {votes.map((isFake, i) => (
+                <li
+                  key={i}
+                  className={isFake ? "vote fake" : "vote real"}
+                  style={{ animationDelay: `${Math.min(i * 70, 500)}ms` }}
+                  title={`Part ${i + 1}: ${isFake ? "looked AI-generated" : "looked real"}`}
+                >
+                  <span className="visually-hidden">
+                    Part {i + 1}: {isFake ? "looked AI-generated" : "looked real"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           {explanation && <p className="explanation">{explanation}</p>}
           {explanation && isJpeg && (
             <p className="explanation">
